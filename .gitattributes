@@ -1,0 +1,5 @@
+# Normalize line endings to LF in the repo; check out native on each platform.
+* text=auto eol=lf
+
+# Treat binary dumps as binary (none are committed, but be safe).
+*.bin binary
