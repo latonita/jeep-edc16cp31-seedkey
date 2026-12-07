@@ -40,19 +40,17 @@ def main():
     elm.open()
     try:
         print("# %s -> PCM %03X/%03X" % (elm.name, elm.req_id, elm.resp_id))
-        kwp.tester_present(elm)
-        kwp.extended_session(elm)
 
-        # preview the seed -> key (this seed is consumed; we request a fresh one to actually unlock)
-        _seed, key = kwp.security_access(elm, 5, send=False)
-        if key is not None:
-            if not a.yes:
-                ans = input("Send L5 key %s to unlock flash read? [y/N] " % key.hex().upper())
-                if ans.strip().lower() not in ("y", "yes"):
-                    print("aborted -- no key sent.")
-                    return 2
-            kwp.security_access(elm, 5, send=True)
+        # Confirm BEFORE touching the ECU: the unlock->read must run as one tight sequence
+        # (any pause here lets the ECU session/security lapse -> 7F 23 33 on the read).
+        if not a.yes:
+            ans = input("Unlock L5 (sends the security key) and read 0x%06X..0x%06X? [y/N] "
+                        % (a.start, a.start + a.length))
+            if ans.strip().lower() not in ("y", "yes"):
+                print("aborted -- nothing sent.")
+                return 2
 
+        kwp.prepare_flash_read(elm)                       # tester present -> 10 92 -> L5 unlock
         data = kwp.read_range(elm, a.start, a.start + a.length, chunk=a.chunk)
         if a.out:
             with open(a.out, "wb") as f:

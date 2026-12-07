@@ -58,15 +58,22 @@ python scripts/securityaccess.py --port COM16 --level 5
 # actually unlock L5:
 python scripts/securityaccess.py --port COM16 --level 5 --send
 
-# read flash back (read-only). Example: the three security tables, 0x60 bytes from 0x3CF94:
-python scripts/read_flash.py --port COM16 --start 0x3CF94 --length 0x60 --out tables.bin
+# read flash back (read-only). Example: the rail-pressure region, 0x40 bytes from 0x1F5490:
+python scripts/read_flash.py --port COM16 --start 0x1F5490 --length 0x40 --out rail.bin
 
-# verify the build by reading the 18-byte software number string:
-python scripts/read_flash.py --port COM16 --start 0x190010 --length 18
+# confirm a tuned map is live, e.g. the IQ limiter at 0x1AB898 (0x2710 = disabled):
+python scripts/read_flash.py --port COM16 --start 0x1AB898 --length 16
 
 # read stored diagnostic trouble codes (no unlock needed):
 python scripts/read_dtc.py --port COM16
 ```
+
+**Readable region (important).** L5 + `23` opens the **calibration / map window** (roughly
+`0x1A0000`–`0x1F5FFF`) — the maps, limiters, boost and rail tables. The ECU **read-protects the
+boot / security / code region** (`0x0`–`0xFFFFF`, incl. the seed-key tables, VIN and bootloader) and
+the extreme ends of the data region: a read there returns `7F 23 33` (securityAccessDenied) even
+with L5. That boundary is by ECU design, not a tool limitation. Verified on-car: `0x1AB898`,
+`0x1B3E88`, `0x1E67D2`, `0x1F5490` read; `0x190010`, `0x03CFF4`, `0x00D650`, `0x000000` do not.
 
 `read_flash.py` does: tester-present → extended session (`10 92`) → L5 unlock (`27 05`/`27 06`) →
 `23 <addr> <len>` reads. It previews the seed→key and asks before sending the key (bypass: `--yes`).
@@ -78,10 +85,10 @@ python scripts/read_dtc.py --port COM16
 | Prove the algorithm offline (no car) | `python tests/test_seedkey.py` |
 | Show the L5 seed → key, send nothing (safe) | `python scripts/securityaccess.py --port COM16 --level 5` |
 | Confirm your L5 key is accepted on the car | `python scripts/securityaccess.py --port COM16 --level 5 --send` |
-| Verify the ECU is the same build (reads SW number) | `python scripts/read_flash.py --port COM16 --start 0x190010 --length 18` → `103737714042139506` |
-| Dump the security tables to compare vs. the writeup | `python scripts/read_flash.py --port COM16 --start 0x3CF94 --length 0x60 --out tables.bin` |
-| Read any calibration/map region to a `.bin` | `python scripts/read_flash.py --port COM16 --start 0x1F5490 --length 0x20 --out region.bin` |
-| Print a region as hex instead of a file | `python scripts/read_flash.py --port COM16 --start 0x3CF94 --length 0x20` (omit `--out`) |
+| Confirm a tuned map is live (IQ limiter) | `python scripts/read_flash.py --port COM16 --start 0x1AB898 --length 16` → `2710 …` = disabled |
+| Dump the rail-pressure region to a `.bin` | `python scripts/read_flash.py --port COM16 --start 0x1F5490 --length 0x40 --out rail.bin` |
+| Read any calibration/map region to a `.bin` | `python scripts/read_flash.py --port COM16 --start 0x1E67D2 --length 0x20 --out boost.bin` |
+| Print a region as hex instead of a file | `python scripts/read_flash.py --port COM16 --start 0x1B3E88 --length 0x20` (omit `--out`) |
 | Read stored DTCs (no unlock needed) | `python scripts/read_dtc.py --port COM16` |
 | Read only currently-failing DTCs | `python scripts/read_dtc.py --port COM16 --active` |
 

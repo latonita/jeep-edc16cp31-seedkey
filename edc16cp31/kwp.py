@@ -72,10 +72,26 @@ def security_access(elm, level, send=True, verbose=True):
     return seed, key
 
 
-def read_memory(elm, addr, length):
-    """23 <addr3> <len1> -> bytes. Needs extended session + L5 already done."""
+def prepare_flash_read(elm, verbose=True):
+    """Tight sequence to make 0x23 work: tester present -> 10 92 -> L5 unlock. Do this
+    immediately before reading (no user pause in between, or the session/security lapses)."""
+    tester_present(elm)
+    extended_session(elm)
+    security_access(elm, 5, send=True, verbose=verbose)
+
+
+def read_memory(elm, addr, length, recover=True):
+    """23 <addr3> <len1> -> bytes. Needs extended session + L5. If the ECU has let the
+    session/security lapse (7F 23 33/80/11), re-establish it once and retry."""
     req = bytes([0x23, (addr >> 16) & 0xFF, (addr >> 8) & 0xFF, addr & 0xFF, length & 0xFF])
-    r = _req(elm, req)
+    try:
+        r = _req(elm, req)
+    except Negative as e:
+        if recover and e.code in (0x33, 0x80, 0x11):
+            prepare_flash_read(elm, verbose=False)
+            r = _req(elm, req)                 # one retry after re-establishing access
+        else:
+            raise
     data = r[1:]
     if len(data) < length:
         raise IOError("short read @%06X: wanted %d got %d (%s)" % (addr, length, len(data), r.hex(" ")))
