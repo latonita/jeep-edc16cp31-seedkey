@@ -3,8 +3,10 @@
 Read-only. The only requests sent are: 3E 01 (tester present), 10 92 (extended session),
 27 LL / 27 LL+1 (security access), 23 <addr3> <len1> (memory read). Nothing writes or resets.
 
-On this ECU service 0x23 is allowed only in the extended diagnostic session (10 92) and only
-after an L5 unlock. Request flow: tester present -> 10 92 -> 27 05 (seed) -> key -> 27 06 -> 23.
+On this ECU service 0x23 is allowed in the extended diagnostic session (10 92) alone -- it needs
+NO SecurityAccess unlock (verified on-car: the calibration window reads identically with no 27,
+and at L1/L3/L5; the seed-key level is irrelevant to 0x23). Request flow for a read is just:
+tester present -> 10 92 -> 23. The 27 unlock is kept available for other services (flash write).
 """
 import time
 
@@ -72,17 +74,21 @@ def security_access(elm, level, send=True, verbose=True):
     return seed, key
 
 
-def prepare_flash_read(elm, verbose=True):
-    """Tight sequence to make 0x23 work: tester present -> 10 92 -> L5 unlock. Do this
-    immediately before reading (no user pause in between, or the session/security lapses)."""
+def prepare_flash_read(elm, unlock=None, verbose=True):
+    """Make 0x23 work: tester present -> 10 92 (that is all a read needs). Call immediately
+    before reading (no long user pause, or the session lapses on the S3 timeout).
+
+    unlock: None (default) = session only, no SecurityAccess (correct for reads). Pass a level
+    (1/3/5) to also run the 27 handshake -- not needed for reading, only to exercise it."""
     tester_present(elm)
     extended_session(elm)
-    security_access(elm, 5, send=True, verbose=verbose)
+    if unlock is not None:
+        security_access(elm, unlock, send=True, verbose=verbose)
 
 
 def read_memory(elm, addr, length, recover=True):
-    """23 <addr3> <len1> -> bytes. Needs extended session + L5. If the ECU has let the
-    session/security lapse (7F 23 33/80/11), re-establish it once and retry."""
+    """23 <addr3> <len1> -> bytes. Needs the extended session (no unlock). If the ECU has let
+    the session lapse (7F 23 33/80/11), re-enter it once and retry."""
     req = bytes([0x23, (addr >> 16) & 0xFF, (addr >> 8) & 0xFF, addr & 0xFF, length & 0xFF])
     try:
         r = _req(elm, req)

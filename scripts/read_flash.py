@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""Read EDC16CP31 flash over OBD (service 0x23) after an L5 unlock. READ-ONLY.
+"""Read EDC16CP31 flash over OBD (service 0x23). READ-ONLY.
 
-Flash offset == CPU address on this ECU (external flash is mapped at 0x00000000).
-Keep ignition ON (engine may be off); the PCM is only powered in RUN.
+Reading needs only the extended session (10 92) -- NO SecurityAccess unlock (verified on-car).
+Readable window is the calibration/map region 0x191424..0x1F6F03; anything outside returns
+7F 23 33 at any level (see flash_read_map.md). Flash offset == CPU address (external flash is
+mapped at 0x00000000). Keep ignition ON (engine may be off); the PCM is only powered in RUN.
 
-  # read the 3 security tables (L1/L3/L5), 0x60 bytes from 0x3CF94:
-  python scripts/read_flash.py --port COM16 --start 0x3CF94 --length 0x60 --out tables.bin
+  # read a cal-window region, 0x40 bytes from 0x1F5490 (no unlock needed):
+  python scripts/read_flash.py --port COM16 --start 0x1F5490 --length 0x40 --out rail.bin
 
-  # read the 18-byte software-number string to verify this is the same build:
-  python scripts/read_flash.py --port COM16 --start 0x190010 --length 18
+  # confirm a tuned map is live, e.g. the IQ limiter at 0x1AB898:
+  python scripts/read_flash.py --port COM16 --start 0x1AB898 --length 16
 
-Before the key is sent you get a one-line confirmation (bypass with --yes). The seed request
-itself is harmless; sending the key is what counts as a SecurityAccess attempt.
+Pass --unlock 5 only to also exercise the SecurityAccess handshake (not needed to read); that
+sends the security key, which counts as a SecurityAccess attempt, so it asks first (--yes skips).
 """
 import argparse
 import os
@@ -32,7 +34,10 @@ def main():
     ap.add_argument("--chunk", type=lambda s: int(s, 0), default=0x10,
                     help="bytes per 0x23 request (default 0x10)")
     ap.add_argument("--out", help="output .bin (default: print hex to stdout)")
-    ap.add_argument("--yes", action="store_true", help="send the L5 key without the prompt")
+    ap.add_argument("--unlock", type=int, choices=(1, 3, 5), default=None,
+                    help="also run the SecurityAccess handshake at this level (NOT needed to "
+                         "read; sends the security key)")
+    ap.add_argument("--yes", action="store_true", help="send the key without the prompt (with --unlock)")
     ap.add_argument("--trace", action="store_true")
     a = ap.parse_args()
 
@@ -41,16 +46,16 @@ def main():
     try:
         print("# %s -> PCM %03X/%03X" % (elm.name, elm.req_id, elm.resp_id))
 
-        # Confirm BEFORE touching the ECU: the unlock->read must run as one tight sequence
-        # (any pause here lets the ECU session/security lapse -> 7F 23 33 on the read).
-        if not a.yes:
-            ans = input("Unlock L5 (sends the security key) and read 0x%06X..0x%06X? [y/N] "
-                        % (a.start, a.start + a.length))
+        # Only --unlock sends a security key; confirm BEFORE touching the ECU so the handshake
+        # and read run as one tight sequence (a pause lets the session lapse -> 7F 23 33).
+        if a.unlock is not None and not a.yes:
+            ans = input("Unlock L%d (sends the security key) and read 0x%06X..0x%06X? [y/N] "
+                        % (a.unlock, a.start, a.start + a.length))
             if ans.strip().lower() not in ("y", "yes"):
                 print("aborted -- nothing sent.")
                 return 2
 
-        kwp.prepare_flash_read(elm)                       # tester present -> 10 92 -> L5 unlock
+        kwp.prepare_flash_read(elm, unlock=a.unlock)      # tester present -> 10 92 [-> optional 27]
         data = kwp.read_range(elm, a.start, a.start + a.length, chunk=a.chunk)
         if a.out:
             with open(a.out, "wb") as f:

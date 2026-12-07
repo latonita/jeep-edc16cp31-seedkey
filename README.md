@@ -6,8 +6,10 @@ Everything here was recovered from the ECU's own flash image and confirmed on th
 the OBD port — no bench rig, no ECU removal.
 
 The headline result: the **SecurityAccess (service 0x27) seed→key algorithm and the L1/L3/L5
-substitution tables**, which let you unlock **level 5** and use **readMemoryByAddress (0x23)** to
-read flash back over OBD. Full writeup: **[securityaccess.md](securityaccess.md)**.
+substitution tables**, recovered from the ECU's own flash and confirmed accepted by the real ECU.
+(Note: reading flash back with **readMemoryByAddress (0x23)** turns out to need only the extended
+session, *not* an unlock — see "Readable region" below; the seed→key is for the write/programming
+path.) Full writeup: **[securityaccess.md](securityaccess.md)**.
 
 > ⚠️ **Scope / safety.** For offline research and read-back on an ECU you own and are authorised to
 > work on. Everything in this repo is **read-only** — it never writes, erases or resets the ECU.
@@ -68,15 +70,20 @@ python scripts/read_flash.py --port COM16 --start 0x1AB898 --length 16
 python scripts/read_dtc.py --port COM16
 ```
 
-**Readable region (important).** L5 + `23` opens the **calibration / map window** (roughly
-`0x1A0000`–`0x1F5FFF`) — the maps, limiters, boost and rail tables. The ECU **read-protects the
-boot / security / code region** (`0x0`–`0xFFFFF`, incl. the seed-key tables, VIN and bootloader) and
-the extreme ends of the data region: a read there returns `7F 23 33` (securityAccessDenied) even
-with L5. That boundary is by ECU design, not a tool limitation. Verified on-car: `0x1AB898`,
-`0x1B3E88`, `0x1E67D2`, `0x1F5490` read; `0x190010`, `0x03CFF4`, `0x00D650`, `0x000000` do not.
+**Readable region (important).** `23` opens the **calibration / map window**
+(`0x191424`–`0x1F6F03`, verified to the byte on-car) — the maps, limiters, boost and rail tables.
+The ECU **read-protects the boot / security / code region** (`0x0`–`0x3FFFF`, incl. the seed-key
+tables, VIN and bootloader), the dataset header (`0x190000`–`0x191423`) and the end-fill past the
+window: a read there returns `7F 23 33` (securityAccessDenied). That boundary is by ECU design, not
+a tool limitation, and **no security level lifts it**. Verified on-car: `0x1AB898`, `0x1B3E88`,
+`0x1E67D2`, `0x1F5490` read; `0x190010`, `0x03CFF4`, `0x00D650`, `0x000000` do not. Full map and
+firmware logic: [flash_read_map.md](flash_read_map.md).
 
-`read_flash.py` does: tester-present → extended session (`10 92`) → L5 unlock (`27 05`/`27 06`) →
-`23 <addr> <len>` reads. It previews the seed→key and asks before sending the key (bypass: `--yes`).
+**Reads need only the extended session — no unlock.** Verified on-car, the cal window reads
+identically with no SecurityAccess at all and at L1/L3/L5; the seed-key level is irrelevant to
+`0x23`. `read_flash.py` defaults to a session-only read (`10 92` → `23`); pass `--unlock N` only if
+you want to exercise the SecurityAccess handshake. The seed→key algorithm is still the headline
+result — it's just needed for *other* services (the flash-write path), not for reading.
 
 ## What you can do with it
 
